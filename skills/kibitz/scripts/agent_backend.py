@@ -69,6 +69,8 @@ def parse_envelope(data, expected_key, workspace):
                        injected_files=sorted(name for name, item in files.items()
                                              if not item.get('missing')),
                        memory_tools=sorted(tools.intersection({'read', 'edit', 'write', 'apply_patch'})),
+                       research_tools=sorted(tools.intersection(
+                           {'web_search', 'web_fetch', 'browser', 'exec'})),
                        model=info.get('model'), provider=info.get('provider'),
                        usage=info.get('usage'), startup_verified=True)
     return text, diagnostics

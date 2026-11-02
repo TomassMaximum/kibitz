@@ -1,98 +1,138 @@
 # Kibitz
 
-> 坐在旁边陪你工作、娱乐、打游戏的家伙。记得前情，接得住话，偶尔嘴你一句。
+坐在旁边陪你工作、娱乐、打游戏的桌面伙伴。记得前情，有自己的好奇心，适时聊两句，也可以一直安静。
 
-**状态**：macOS demo 已接入 OpenClaw 完整持续会话与共享记忆（2026-10-28）；长期陪伴体验待试玩。
-**位置**：`~/agent/kibitz`
-**名称**：沿用“旁观并插嘴的人”的含义，描述这个伙伴的性格。
+**状态：macOS demo，更新于 2026-11-02。** 已接入 OpenClaw 完整持续会话、共享记忆、系统音频与麦克风转写、多线活动笔记、通知与语音、连续控频及可复盘日志。真实长期陪伴质量仍待使用验证。
 
 ## 核心流程
 
-**获取当前活动状态 → 综合上下文 → 发表评论。**
+**获取当前活动状态 → 综合上下文 → 评论、提问或保持沉默。**
 
-开启陪伴模式后，结合眼前屏幕、近期经历、对话、记忆和人格，说出贴合当下的话，也可以保持沉默。游戏、日常工作与娱乐都在范围内。
+先验证理解是否准确、前情是否连续、交流是否有陪伴价值，再根据实测优化 token、延迟和资源占用。通用处理工作、娱乐和游戏，不逐个应用或游戏做适配，不要求填写 ROI 或游戏类型。
 
-## 当前优先级
+当前角色是好奇的同行者：不装懂、不机械播报画面，不把弹幕或猜测当事实；对值得了解的客观问题按工作区研究协议查证，对用户的目的或选择有明确疑问时自然发问。默认不剧透结局，也不声称已经具备熟悉所有机制的老师型能力。
 
-先验证主流程有没有陪伴价值，再优化 token、延迟和资源占用。注意力自学习是后续候选方案，不是实现前提。
+## 已实现
 
-由 OpenClaw skill 启动轻量后台循环：定时截图，送入同一 `main` agent 的独立普通会话 `agent:main:kibitz`。身份、人格、用户背景、工具和历史由 OpenClaw 管理，按需读写同一份自定义 `workspace/brain/`，使用 mac 系统通知输出评论，并同步调用系统语音读出同一句。
+| 能力 | 当前行为 |
+| --- | --- |
+| 看屏 | 主屏截图，默认最近两帧；由同一轮模型直接识别并报告所见，不做额外本地 OCR |
+| 听声音 | 系统输出、默认麦克风分别持续采集；本地检测人声，按需用 Apple SpeechAnalyzer 转写 |
+| 接续上下文 | 视频、项目、聊天分别维护活动线索；只更新有进展的段落，无变化不改写笔记或版本 |
+| 对话与输出 | 评论和提问同步 macOS 通知与本地语音；口头回答经麦克风转写关联到对应问题 |
+| 完整 agent | 固定普通会话 `agent:main:kibitz`，沿用主 agent 的身份、人格、工具、历史及自定义记忆协议 |
+| 控频 | 屏幕、系统音频、麦克风三路关注度分别调节；截图独立于串行模型请求 |
+| 系统暂停 | 锁屏、合盖、休眠、会话失活或状态未知时停止监控；恢复后先取新画面、首轮沉默 |
+| 运行复盘 | Markdown/HTML 报告，保存画面、转写、模型识别、笔记差异、决策摘要、工具与交付结果 |
 
-## 使用 demo
+长期目标还包括音乐、音效及环境非语言声音的理解，以及详细键鼠、手柄输入。当前语音转写不等于完整听觉理解；只读取近期键鼠活动的空闲时长，不记录按键内容或详细手柄事件。
 
-当前已安装到本机 OpenClaw workspace，skill 名为 `kibitz`。在 OpenClaw 中说：
+## 环境与安装
 
-- “开启陪伴模式” / “陪我工作” / “陪我玩游戏”
-- “陪伴模式现在什么状态？”
-- “停止陪伴” / “别看了”
+需要已配置好的 OpenClaw、可读取图像的模型及正常的主 agent 工作区。当前版本在本机 OpenClaw `2026.7.1-2` 验证，其他版本须确认公开 Gateway SDK 与观察钩子兼容；SDK 不兼容时可显式选择 `--agent-transport cli`。
 
-默认观察主屏，每 5 秒一轮，保留最近两帧。模型决定评论或沉默，通知不会按固定频率强制弹出。处理慢时降低实际观察频率，不积压请求。
+音频输入需要 **macOS 26+、Apple Silicon、对应 SDK 的 Xcode/Command Line Tools**。Python 3、Node.js、`swiftc` 以及 macOS 自带的 `screencapture`、`osascript`、`say` 需可用。原生辅助程序在本机编译签名，二进制和语音资源不随仓库发布。
 
-评论以平均约每分钟一条为目标：普通评论至少间隔60秒；独立、有趣的新事件可短时多说，发言额度每分钟恢复一条、最多存两条。画面没实质变化或兴趣低时沉默，不补齐次数，也不积压过时评论。每轮都向模型提供实际发言统计，程序侧再执行频率限制。
-
-默认启用 macOS 自带 `say`，音色为中文 `Tingting`（婷婷），不需要远端TTS账号。只有最终发送的评论才播报；先提交通知再串行读出，不重叠、不排队，停止模式会中断正在播放的语音。通知和语音各自记录错误，一路失败不影响另一路。
+将 skill 复制到自己的 OpenClaw 工作区。以下示例使用默认路径；已有安装时建议停止陪伴后更新：
 
 ```bash
-# 只弹通知、不播报
-python3 skills/kibitz/scripts/kibitz.py start --no-speech
-# 更换系统音色
-python3 skills/kibitz/scripts/kibitz.py start --voice Meijia
-# 仅测试通知与语音，不采屏、不调用模型
-python3 skills/kibitz/scripts/kibitz.py notify-test --text '通知与语音已接通。'
+mkdir -p ~/.openclaw/workspace/skills
+cp -R ./skills/kibitz ~/.openclaw/workspace/skills/
 ```
 
-`--no-notify` 会同时关闭通知和语音，适合只观察的验证。语音播放耗时计入当前轮次，可能延后下一次采屏；不会积压待播放评论。
+仓库不附带个人身份、用户画像、brain 或凭据。完整会话使用工作区自己的启动文件和记忆协议；默认 skill 接续 `brain/README.md`，使用前应配置自己的记忆入口。
 
-源 skill 在 `skills/kibitz/`。在另一台同样配置了视觉模型的 Mac 安装：
+完整宿主上下文日志另需安装随项目提供的只读观察插件。在仓库根目录执行：
 
 ```bash
-openclaw skills install ./skills/kibitz --agent main
+openclaw plugins install --link "$PWD/skills/kibitz/observer"
+openclaw plugins enable kibitz-observer
+openclaw config set plugins.entries.kibitz-observer.hooks '{"allowConversationAccess":true,"allowPromptInjection":false}' --strict-json
+openclaw gateway restart
 ```
 
-直接验证或控制：
+链接安装后须保留该源码目录。插件仅记录具体活跃 Kibitz 请求，不修改提示词，不归档其他聊天；不修改 OpenClaw 源码。未安装、未授权或不兼容导致的宿主输入快照缺失会在报告中列出。详情见 [运行记录](docs/LOGGING.md)。
+
+## 开启、停止与状态
+
+在 OpenClaw 中说“开启陪伴模式”“陪我工作”或“陪我玩游戏”；说“停止陪伴”结束。也可直接操作：
 
 ```bash
-python3 skills/kibitz/scripts/kibitz.py once
-python3 skills/kibitz/scripts/kibitz.py init
-python3 skills/kibitz/scripts/kibitz.py start
+# 首次使用自己的已配置模型，可沿用 agent/会话模型
+python3 skills/kibitz/scripts/kibitz.py start --model inherit
 python3 skills/kibitz/scripts/kibitz.py status
 python3 skills/kibitz/scripts/kibitz.py stop
 ```
 
-默认模型为本机已有的 `deepseek/deepseek-v4-flash` 的完整 agent 运行，可用 `--model inherit` 沿用 agent/会话模型。复用现有 Gateway 和凭据，不修改 OpenClaw 源码或配置。`init` 只初始化并核验会话，不采屏。
+不指定模型时默认 `deepseek/deepseek-v4-flash`，需自己配置对应 provider。`init` 只接续并核验会话，不采屏；`once` 完成一次观察后退出。首次采集可能出现正常的屏幕/系统音频、麦克风权限请求，语音资源首次准备也可能需要下载。
 
-## 上下文与记忆
+`status.running` 表示控制进程存活，`monitoring` 表示当前是否允许采集。系统暂停时控制进程保留，解锁、开盖且会话活跃后恢复；手动 stop 后不会因解锁重开。没有开机或登录自启。
 
-AGENTS、SOUL、IDENTITY、USER、TOOLS 通过正常 agent 启动注入；本工作区的 BOOTSTRAP 与 brain/README 在首次接续时显式读取。启动报告缺少必要文件、读写工具、会话或工作区不匹配时会报错，不退回无工具的单次推理。
-
-陪伴会话直接使用文件工具按你的记忆协议查询和更新 `brain/`。事实、事件、解释各归其位；编译产物仍通过 memory-curator 流程更新，Python 不搬运事实。主聊天尚未写入记忆的新对话不会自动复制过来，可显式交给陪伴会话：
+可选参数：
 
 ```bash
-python3 skills/kibitz/scripts/kibitz.py note --text '用户明确交给陪伴会话的新消息或记忆要求'
+# 只弹通知、不播报；默认两者开启，中文音色 Tingting
+python3 skills/kibitz/scripts/kibitz.py start --no-speech
+# 关闭输入，分别或同时使用
+python3 skills/kibitz/scripts/kibitz.py start --no-system-audio --no-microphone
+# 保留转写，关闭原音频归档
+python3 skills/kibitz/scripts/kibitz.py start --no-audio-archive
+# 固定截图和画面观察节奏，音频批次/口头回答入口独立
+python3 skills/kibitz/scripts/kibitz.py start --fixed-frequency --interval 5
 ```
 
-运行时下一轮处理，停止时排队到下一次 start/init；status 显示 pending_notes。偏好补充仍可通过 context 更新，但不替代正常启动上下文。
+`--no-notify` 同时关闭通知与语音，适合静默验证；`--voice` 可换系统音色。通知实际可见性受 macOS 权限与专注模式影响。播报串行、不积压，停止可中断；截图采集独立于播报。
 
-运行状态、会话诊断、排队消息和每轮用量在 `~/.kibitz/`；临时截图在 `workspace/state/kibitz/`，正常停止时删除。OpenClaw 持续会话可能保留图像与工具历史，停止不清空会话或长期记忆。没有登录自启。
+## 多线活动与口头回答
 
-截图和相关上下文按正常 agent 流程提交给所选 provider。通知实际可见性受 macOS 通知权限和专注模式影响。
+每个陪伴会话维护一份持久化活动笔记，`status.notebook_path` 指向当前文件。模型返回 `notebook_update` 的局部修改：无进展 `changes=[]`，不改文件或版本；有进展只改对应线索和段落。新进程继续引用笔记，但须重新核对旧活动。后台没有可见证据的进展保持未知，不把切换窗口当成活动结束。
 
-## 产品边界
+普通评论通常平均约每分钟一条，普通间隔至少60秒；重要新事件可短时多说，不补齐次数或补播过时内容。明确且尚未问过的问题可在画面静止、兴趣低时问一次，仍遵守同一发言额度，首轮与恢复首轮保持沉默。
 
-- 通用、零针对性配置：不逐个游戏或应用写适配，不要求用户填 ROI、选类型或安装游戏插件。
-- 保留记忆、人格和对话上下文；已接入本地语音输出，语音输入后续再做。
-- 初版不做本地 OCR，不引入外周感知和策略生成系统。
+问题实际提交通知或完成播报后才登记待答。用户可直接口头回答，模型结合语义、来源与发生时间更新对应线索；没回答不追问，来源不清保持未知，不必每次播报确认。文字交接仍可用：
 
-## 下一步与验证
+```bash
+python3 skills/kibitz/scripts/kibitz.py note --text '明确交给陪伴会话的新消息'
+```
 
-下一步进行约半小时的真实陪伴试玩，检查是否看错、是否接上前情、评论是否具体有趣、是否让人想接话或觉得被打扰。当前记录每轮耗时和 agent 实际返回的 token 用量；完整启动上下文和工具调用可能增加处理时间，观察仍串行、不积压。
+普通转写随画面观察一起提交；仅音频触发时采用5—10秒批次，待答问题的新麦克风转写优先处理。1秒只是优先调度下限，不是从说完到回应的延迟保证。完整协议与边界见 [多线活动与口头回答](docs/NOTEBOOK.md)。
 
-本地检查：`python3 -m unittest discover -s . -p test_kibitz.py -v`。
+## 日志与反馈
 
-真实接入验证：`python3 verify_integration.py`。它在独立测试会话中验证完整注入、临时 brain 记录读写与清理、会话续接和随机颜色图片输入；结果保存在 `.checks/verification-report.json`。
+每次运行自动建立 `~/.kibitz/runs/<run-id>/`，持续输出 `report.md`、`report.html`，停止后生成统计。报告展示逐帧识别、两路转写、笔记局部修改、简短决策摘要、候选评论、限频以及实际通知/播报结果。完整笔记按版本单独提供 HTML/JSON，无变化的轮次只引用原版本。
+
+```bash
+python3 skills/kibitz/scripts/kibitz.py report
+python3 skills/kibitz/scripts/kibitz.py feedback --text '刚才那句认错了对象'
+python3 skills/kibitz/scripts/kibitz.py report --run <run-id> --rebuild
+```
+
+默认本机保留所有已采截图、原始请求/返回、两路最终转写及实际采集音频；未送给模型的帧不伪造解析。音量状态日志10秒汇总，相同人声状态去重，最终语句与关键缺口保留。默认保留7天、总量20GiB，可用 `--log-retention-days` / `--log-max-gib` 调整；KEEP 标记和活跃运行受到保护。达到预算或写入失败会标记不完整并停止正常监控。
+
+日志不上传 GitHub，但截图、相关上下文与转写会按正常 agent 流程提交给配置的模型 provider；本地转写不意味着整个陪伴链路离线。模型报告的识别结果仍可能看错；决策摘要不是内部思考。宿主组装快照和工具轨迹也不等于每次底层调用最终的网络请求体。详见 [运行记录与覆盖范围](docs/LOGGING.md)。
+
+## 验证与限制
+
+不调用模型、不采集设备的本地检查：
+
+```bash
+python3 -m unittest discover -s . -p 'test*.py' -v
+node test_observer.mjs
+```
+
+当前84项 Python 检查及 Node 插件隔离检查通过。实际完整 agent 的合成场景验证了多线局部更新、无变化不写、同一轮逐帧识别、上下文/工具记录，以及本机 ASR 回答关联；通知与播报提交在多线验证中模拟。双路合成音频转写、可解码归档及停止回收已验证。
+
+可选实机验证脚本见 [验证说明](docs/VERIFICATION.md)，会按脚本分别调用模型、准备语音资源、生成合成音频或测试共享记忆读写。原始报告保存在被忽略的 `.checks/`，不随仓库公开。
+
+当前未实现声纹识别、回声消除、语音打断或边播边听。系统音轨排除辅助进程自身播放；麦克风在自身播报及约0.35秒尾音时屏蔽转写，会漏掉同时说的话。原音频归档不代表这些话已被模型听见。真实多人、嘈杂环境、长时间功耗、评论质量和口头回应端到端延迟仍需使用验证；真实锁屏/合盖硬件往返也尚未完成实测。
 
 ## 文档
 
-- [当前设计与验证顺序](docs/INSPIRATION.md)
-- [分项测量、估算与待复核结论](docs/MEASUREMENTS.md)
-- [v1–v4 设计历史（已归档）](docs/DESIGN_HISTORY.md)
+- [当前设计](docs/INSPIRATION.md)
+- [多线活动、局部笔记与口头回答](docs/NOTEBOOK.md)
+- [系统音频与麦克风](docs/SYSTEM_AUDIO.md)
+- [自动暂停与连续控频](docs/ADAPTIVE.md)
+- [运行记录与覆盖范围](docs/LOGGING.md)
+- [调用链优化与实测边界](docs/LATENCY.md)
+- [验证方式与证据边界](docs/VERIFICATION.md)
+- [历史分项测量](docs/MEASUREMENTS.md) · [v1–v4 设计历史](docs/DESIGN_HISTORY.md)

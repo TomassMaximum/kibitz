@@ -1,5 +1,7 @@
 # Kibitz · 分项测量与成本参考
 
+2026-10-30 完整 OpenClaw 调用链的新对照与常驻 SDK 实现见 [LATENCY.md](LATENCY.md)。本页下列数字仍是历史分项参考。
+
 > 测量时间：2026-10-27 19:57–20:00（Asia/Shanghai）
 > 环境：MacBook Air（macOS 26.6.2, arm64）、DeepSeek API（`deepseek-flash`）
 > 本文件保留当时记录的分项样本，混合了测量值、推算和外部参数；不是完整游戏陪伴链路的实测报告。原始请求日志与持续采屏测试记录未附在项目内。

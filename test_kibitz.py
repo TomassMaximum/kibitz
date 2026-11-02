@@ -34,9 +34,11 @@ def agent_envelope(text, workspace=TEST_WORKSPACE, key='agent:main:kibitz'):
         }}}}
 
 
-def envelope(summary='正在观察', comment='', changed=True, interest='normal'):
+def envelope(summary='正在观察', comment='', changed=True, interest='normal',
+             activity_notes='活动尚未确认。'):
     return json.dumps(agent_envelope(json.dumps(
-        {'summary': summary, 'comment': comment, 'screen_changed': changed,
+        {'summary': summary, 'activity_notes': activity_notes,
+         'comment': comment, 'screen_changed': changed,
          'interest': interest}, ensure_ascii=False)), ensure_ascii=False)
 
 
@@ -49,12 +51,95 @@ def options(**changes):
     values = dict(model='test/vision', interval=5, frames=2,
                   display=1, openclaw='openclaw', timeout=10, no_notify=False,
                   no_speech=False, voice='Tingting',
-                  agent='main', session_key='kibitz', workspace=TEST_WORKSPACE)
+                  no_system_audio=False, no_microphone=False, audio_language='zh_CN', audio_app=[],
+                  agent='main', session_key='kibitz', workspace=TEST_WORKSPACE,
+                  agent_transport='cli')
     values.update(changes)
     return argparse.Namespace(**values)
 
 
 class CompanionTests(unittest.TestCase):
+    def test_activity_notes_are_required_and_never_silently_truncated(self):
+        reply = dict(summary='当前画面', activity_notes='关键经过。' * 500,
+                     comment='', screen_changed=True, interest='low')
+        self.assertEqual(kibitz.parse_reply(json.dumps(reply))['activity_notes'],
+                         reply['activity_notes'])
+        for invalid in (None, {}, '长' * (kibitz.MAX_ACTIVITY_NOTES + 1)):
+            with self.subTest(invalid_type=type(invalid).__name__):
+                with self.assertRaises(ValueError):
+                    kibitz.parse_reply(json.dumps(dict(reply, activity_notes=invalid)))
+        del reply['activity_notes']
+        with self.assertRaises(ValueError):
+            kibitz.parse_reply(json.dumps(reply))
+
+    def test_missing_comment_key_counts_as_silence(self):
+        reply = dict(summary='当前画面', activity_notes='关键经过。',
+                     screen_changed=True, interest='low')
+        self.assertEqual(kibitz.parse_reply(json.dumps(reply))['comment'], '')
+        self.assertEqual(kibitz.parse_reply(json.dumps(dict(reply, comment=None)))['comment'], '')
+
+    def test_activity_notes_survive_silence_and_suppressed_comments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            worker = kibitz.Worker(options(no_notify=True), home)
+            moment = [0.0]
+            worker.pacer = kibitz.SpeechPacer(clock=lambda: moment[0])
+            notes = [
+                '观看试玩视频，操作者是视频中的玩家。',
+                '观看试玩；同一玩家开始本次首领挑战。增益使用未知。' + '重要前情。' * 230,
+                '观看试玩；同一首领挑战仍在进行，玩家已残血；增益使用未知。',
+                '观看试玩；本次首领挑战以玩家死亡结束；不能确定失败原因。',
+            ]
+            replies = iter([
+                envelope(activity_notes=notes[0], comment='首帧候选'),
+                envelope(activity_notes=notes[1], comment='开打了。'),
+                envelope(activity_notes=notes[2], changed=False, interest='low'),
+                envelope(activity_notes=notes[3], comment='这次倒在最后了。'),
+            ])
+            payloads = []
+            def command(argv, timeout=60):
+                if argv[0].endswith('screencapture'):
+                    Path(argv[-1]).write_bytes(b'fake-image')
+                    return ''
+                payloads.append(request_payload(argv)[1])
+                return next(replies)
+            worker.command = command
+            results = []
+            for index in range(len(notes)):
+                moment[0] = index * 5
+                results.append(worker.cycle(home))
+            self.assertEqual([p['previous_activity_notes'] for p in payloads], [''] + notes[:-1])
+            self.assertIsNone(payloads[0]['last_observed_at'])
+            self.assertTrue(payloads[-1]['last_observed_at'])
+            self.assertEqual(results[-1]['suppression'], 'ordinary_spacing')
+            self.assertEqual(worker.state['activity_notes'], notes[-1])
+            self.assertEqual(kibitz.read_json(home / 'state.json')['activity_notes'], notes[-1])
+            events = [json.loads(line) for line in (home / 'events.jsonl').read_text().splitlines()]
+            self.assertEqual([event['activity_notes'] for event in events], notes)
+
+    def test_invalid_notes_do_not_replace_last_good_activity_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            worker = kibitz.Worker(options(no_notify=True), home)
+            responses = iter([envelope(activity_notes='进行中的同一件事'),
+                              envelope(activity_notes='   '),
+                              json.dumps(agent_envelope(json.dumps(dict(
+                                  summary='新画面', comment='', screen_changed=True,
+                                  interest='low'))))])
+            def command(argv, timeout=60):
+                if argv[0].endswith('screencapture'):
+                    Path(argv[-1]).write_bytes(b'fake-image')
+                    return ''
+                return next(responses)
+            worker.command = command
+            worker.cycle(home)
+            with self.assertRaisesRegex(ValueError, 'activity notes'):
+                worker.cycle(home)
+            with self.assertRaisesRegex(ValueError, 'activity_notes'):
+                worker.cycle(home)
+            self.assertEqual(worker.state['activity_notes'], '进行中的同一件事')
+            self.assertEqual(worker.state['cycles'], 1)
+
     def test_provider_and_model_failures_are_not_comments(self):
         for output in ('{"ok": false}', 'oops', '[]', '{"summary":"x","comment":"x"}'):
             with self.assertRaises((ValueError, TypeError)):
@@ -302,6 +387,16 @@ class CompanionTests(unittest.TestCase):
         for key in ('main', 'global', 'unknown', 'subagent:x', 'cron:x', 'agent:other:kibitz'):
             with self.assertRaises(ValueError):
                 agent_backend.session_key('main', key)
+
+    def test_research_tool_diagnostics_do_not_claim_network_success(self):
+        value = agent_envelope('observation')
+        _, diagnostics = agent_backend.parse_envelope(value, 'agent:main:kibitz', TEST_WORKSPACE)
+        self.assertEqual(diagnostics['research_tools'], [])
+        entries = value['result']['meta']['systemPromptReport']['tools']['entries']
+        entries.extend({'name': name} for name in ('web_search', 'web_fetch', 'exec', 'message'))
+        _, diagnostics = agent_backend.parse_envelope(value, 'agent:main:kibitz', TEST_WORKSPACE)
+        self.assertEqual(diagnostics['research_tools'], ['exec', 'web_fetch', 'web_search'])
+        self.assertNotIn('network_verified', diagnostics)
 
     def test_missing_context_wrong_workspace_or_fallback_fails_closed(self):
         valid = agent_envelope('{"summary":"ok"}')

@@ -39,6 +39,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path, default=kibitz.DEFAULT_WORKSPACE)
     parser.add_argument('--model', default=kibitz.DEFAULT_MODEL)
+    parser.add_argument('--agent-transport', choices=('sdk', 'cli'), default='sdk')
     args = parser.parse_args()
     workspace = args.workspace.expanduser().resolve()
     checks = PROJECT / '.checks'
@@ -60,8 +61,10 @@ def main():
         worker_args = argparse.Namespace(agent='main', session_key='kibitz-check-' + unique,
             workspace=workspace, model=args.model, interval=5, frames=2, display=1,
             openclaw=kibitz.shutil.which('openclaw') or 'openclaw', timeout=120,
-            no_notify=True, no_speech=True, voice=kibitz.DEFAULT_VOICE)
+            no_notify=True, no_speech=True, voice=kibitz.DEFAULT_VOICE,
+            agent_transport=args.agent_transport)
         worker = kibitz.Worker(worker_args, home)
+        stack.callback(worker.close_transport)
         common = ('这是用户授权的内部集成验证，不是真人新消息，不播报、不通知、不改变任务。'
                   '保持 JSON 输出约定，comment 必须为空；使用文件工具直接编辑，不用脚本搬运记忆。')
         try:

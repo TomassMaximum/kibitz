@@ -1,0 +1,1 @@
+{"id":"kibitz-observer","name":"Kibitz local observer","description":"Records only explicitly registered active Kibitz runs to their local evidence directory.","activation":{"onStartup":true},"configSchema":{"type":"object","additionalProperties":false,"properties":{}}}
