@@ -2,7 +2,7 @@
 
 坐在旁边陪你工作、娱乐、打游戏的桌面伙伴。记得前情，有自己的好奇心，适时聊两句，也可以一直安静。
 
-**状态：macOS demo，更新于 2026-11-02。** 已接入 OpenClaw 完整持续会话、共享记忆、系统音频与麦克风转写、多线活动笔记、通知与语音、连续控频及可复盘日志。真实长期陪伴质量仍待使用验证。
+**状态：macOS demo。** Kibitz 支持 OpenClaw 持续会话、共享记忆、多线活动笔记、通知与语音，以及运行复盘。独立 Capture Skill 提供截图、双路音频录制和本地转写。真实长期陪伴质量仍待使用验证。
 
 ## 核心流程
 
@@ -27,17 +27,36 @@
 
 长期目标还包括音乐、音效及环境非语言声音的理解，以及详细键鼠、手柄输入。当前语音转写不等于完整听觉理解；只读取近期键鼠活动的空闲时长，不记录按键内容或详细手柄事件。
 
-## 环境与安装
+## 独立采集
+
+Capture Skill 可从终端单独运行，用于会议记录等场景。将 `skills/capture/` 整个目录复制到所用 Agent 的 Skills 目录即可安装。音频采集和转写需要 macOS 26+、Apple Silicon 和相应版本的 Xcode Command Line Tools。首次准备所选语言的转写资源可能需要联网。
+
+从仓库根目录运行。`--screen`、`--system-audio`、`--microphone` 可独立选择，启动时至少启用一路。只录会议音频时可用下面的命令。
+
+```bash
+python3 skills/capture/scripts/capture.py start --system-audio --microphone
+python3 skills/capture/scripts/capture.py status RUN_ID
+python3 skills/capture/scripts/capture.py stop RUN_ID
+python3 skills/capture/scripts/capture.py delete RUN_ID
+```
+
+用 `start` 返回的 `run_id` 替换 `RUN_ID`。`start` 和 `status` 都会返回会话目录和索引文件路径。用 `status` 确认进入 `recording` 状态。每次运行的文件位于 `~/.capture/runs/<run-id>/`，也可在子命令前用 `--home PATH` 指定其他根目录。`stop` 等待录制结束和文件落盘，`delete` 可删除已结束的会话。
+
+消费者可用 `manifest.json` 核对会话状态，按 `seq` 增量读取 `events.jsonl`，通过事件引用读取 `frames/` 中的截图和 `audio/` 中的录音分段。两个音频通道分别保留最终转写和采集时间。采集文件格式见 [运行记录](docs/LOGGING.md#采集文件)。
+
+开启截图时可加 `--screen-interval` 指定空闲截图间隔上限，默认 5 秒。采集节奏可根据本地信号短时加快。系统暂停保护仍生效。详见 [自动暂停与控频](docs/ADAPTIVE.md) 和 [系统音频与麦克风](docs/SYSTEM_AUDIO.md)。
+
+## 安装 Kibitz
 
 需要已配置好的 OpenClaw、可读取图像的模型及正常的主 agent 工作区。当前版本在本机 OpenClaw `2026.7.1-2` 验证，其他版本须确认公开 Gateway SDK 与观察钩子兼容；SDK 不兼容时可显式选择 `--agent-transport cli`。
 
 音频输入需要 **macOS 26+、Apple Silicon、对应 SDK 的 Xcode/Command Line Tools**。Python 3、Node.js、`swiftc` 以及 macOS 自带的 `screencapture`、`osascript`、`say` 需可用。原生辅助程序在本机编译签名，二进制和语音资源不随仓库发布。
 
-将 skill 复制到自己的 OpenClaw 工作区。以下示例使用默认路径；已有安装时建议停止陪伴后更新：
+将 Capture 和 Kibitz 两个 Skill 复制到 OpenClaw 工作区。以下示例使用默认路径；已有安装时建议停止陪伴后更新。
 
 ```bash
 mkdir -p ~/.openclaw/workspace/skills
-cp -R ./skills/kibitz ~/.openclaw/workspace/skills/
+cp -R ./skills/capture ./skills/kibitz ~/.openclaw/workspace/skills/
 ```
 
 仓库不附带个人身份、用户画像、brain 或凭据。完整会话使用工作区自己的启动文件和记忆协议；默认 skill 接续 `brain/README.md`，使用前应配置自己的记忆入口。
@@ -99,7 +118,7 @@ python3 skills/kibitz/scripts/kibitz.py note --text '明确交给陪伴会话的
 
 ## 日志与反馈
 
-每次运行自动建立 `~/.kibitz/runs/<run-id>/`，持续输出 `report.md`、`report.html`，停止后生成统计。报告展示逐帧识别、两路转写、笔记局部修改、简短决策摘要、候选评论、限频以及实际通知/播报结果。完整笔记按版本单独提供 HTML/JSON，无变化的轮次只引用原版本。
+每次运行自动建立 `~/.kibitz/runs/<run-id>/`，在 `capture/` 下保存采集数据，持续输出 `report.md`、`report.html`，停止后生成统计。报告展示逐帧识别、两路转写、笔记局部修改、简短决策摘要、候选评论、限频以及实际通知/播报结果。完整笔记按版本单独提供 HTML/JSON，无变化的轮次只引用原版本。
 
 ```bash
 python3 skills/kibitz/scripts/kibitz.py report
@@ -120,7 +139,7 @@ python3 -m unittest discover -s . -p 'test*.py' -v
 node test_observer.mjs
 ```
 
-当前84项 Python 检查及 Node 插件隔离检查通过。实际完整 agent 的合成场景验证了多线局部更新、无变化不写、同一轮逐帧识别、上下文/工具记录，以及本机 ASR 回答关联；通知与播报提交在多线验证中模拟。双路合成音频转写、可解码归档及停止回收已验证。
+当前88项 Python 检查及 Node 插件隔离检查通过，包含独立采集 CLI、文件读取与停止清理。此前对完整 agent 的合成场景验证了多线局部更新、无变化不写、同一轮逐帧识别、上下文/工具记录，以及本机 ASR 回答关联。双路合成音频转写、CAF 解码及停止回收已有本机验证。
 
 可选实机验证脚本见 [验证说明](docs/VERIFICATION.md)，会按脚本分别调用模型、准备语音资源、生成合成音频或测试共享记忆读写。原始报告保存在被忽略的 `.checks/`，不随仓库公开。
 

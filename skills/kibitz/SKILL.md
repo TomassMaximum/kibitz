@@ -11,6 +11,7 @@ metadata:
 # Kibitz
 
 入口：`{baseDir}/scripts/kibitz.py`。使用同一个 `main` agent、同一个 workspace，固定普通会话 `agent:main:kibitz`；完整启动注入、工具和会话历史由 OpenClaw 管理。
+安装时让 [capture Skill](../capture/SKILL.md) 与 Kibitz 同级。Kibitz 通过同一采集模块读取实时截图和两路转写，活动笔记、评论和记忆继续由陪伴会话处理。只需录制供会议纪要等任务读取时，可单独使用 capture Skill。
 模式协议见 [session.md](references/session.md)，发言偏好见 [context.md](references/context.md)，多线笔记与口头回答协议见 [notebook.md](references/notebook.md)。不把主会话启动文件或 brain 整份复制成另一份交接。
 
 默认 `--agent-transport sdk`：一个常驻 Node.js 进程复用已加载的 OpenClaw 公开 SDK，按正常 agent RPC 调用；每次 RPC 的连接仍由 SDK 管理，并保留每轮 MCP 清理。完整启动上下文和工具不精简。SDK 不可用时可显式选 `--agent-transport cli`，不自动重发结果不确定的请求。`status.agent_timing`、`agent_session.timing` 和每轮事件记录启动、请求及 agent 返回的 durationMs，区分调用外层与 agent 内部耗时；旧 model_ms 仍指完整调用，不能当纯推理时间。
@@ -96,7 +97,7 @@ python3 "{baseDir}/scripts/kibitz.py" notify-test
 
 ## 运行记录与反馈
 
-每次 run/start/once/init 默认建立 `~/.kibitz/runs/<run-id>/`，持续写入 `report.md`、`report.html` 和可重建的原始事件。`status` 返回 run_directory、report_markdown、report_html。截图包含未提供给模型的帧；逐帧观察由实际看图的同一轮模型返回，不运行本地 OCR。决策摘要是模型自述，不能当作完整内部思考。停止时生成 summary.html，统计评论、拦截、延迟和宿主快照缺口。详情见项目 docs/LOGGING.md。
+每次 run/start/once/init 默认建立 `~/.kibitz/runs/<run-id>/`，持续写入 `report.md`、`report.html` 和可重建的原始事件。`status` 返回 run_directory、report_markdown、report_html。运行采集时另有 capture_directory，其中的 `events.jsonl` 与原始媒体可按需要读取。截图包含未提供给模型的帧；逐帧观察由实际看图的同一轮模型返回，不运行本地 OCR。决策摘要是模型自述，不能当作完整内部思考。停止时生成 summary.html，统计评论、拦截、延迟和宿主快照缺口。详情见项目 docs/LOGGING.md。
 
 ```bash
 python3 "{baseDir}/scripts/kibitz.py" report

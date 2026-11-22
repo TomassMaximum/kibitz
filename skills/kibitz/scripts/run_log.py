@@ -236,7 +236,7 @@ def rebuild(path):
 
 
 class RunLog:
-    def __init__(self, home, config, *, max_bytes=20*1024**3, retention_days=7):
+    def __init__(self, home, config, *, max_bytes=20*1024**3, retention_days=7, captures=False):
         self.home = Path(home)
         self.root = self.home/'runs'
         self.root.mkdir(exist_ok=True, parents=True, mode=0o700)
@@ -250,6 +250,8 @@ class RunLog:
             retention=dict(days=retention_days, max_bytes=max_bytes),
             host_coverage='llm_input assembly snapshot + tools + agent_end; NOT final provider wire payload',
             internal_reasoning='unavailable unless explicitly exposed by backend; decision is a short self-report')
+        if captures:
+            self.manifest['capture_events'] = 'capture/events.jsonl'
         private_json(self.path/'manifest.json', self.manifest)
         self.queue = queue.Queue(maxsize=256)
         self.error = None
@@ -304,18 +306,23 @@ class RunLog:
             self.fail('Log event queue overflow; recording incomplete')
             return False
 
-    def frame(self, path, captured_at):
+    def frame(self, path, captured_at, capture_record=None):
         key = str(path)
         with self.lock:
             if key in self.frames:
                 return self.frames[key]
-            content = Path(path).read_bytes()  # Snapshot before sampler may unlink.
-            ident = 'F'+str(len(self.frames)+1).zfill(6)
-            artifact = 'artifacts/'+hashlib.sha256(content).hexdigest()+'.jpg'
-            item = dict(frame_id=ident, captured_at=captured_at, artifact=artifact,
-                        original_path=key)
+            if capture_record:
+                item = dict(capture_record, artifact='capture/'+capture_record['artifact'])
+                binary = None
+            else:
+                content = Path(path).read_bytes()
+                ident = 'F'+str(len(self.frames)+1).zfill(6)
+                artifact = 'artifacts/'+hashlib.sha256(content).hexdigest()+'.jpg'
+                item = dict(frame_id=ident, captured_at=captured_at, artifact=artifact,
+                            original_path=key)
+                binary = (artifact, content)
             self.frames[key] = item
-        self.emit('frame', item, binary=(artifact, content))
+        self.emit('frame', item, binary=binary)
         return item
 
     def request(self, ident, params, observation, frames):

@@ -10,12 +10,18 @@
 - `summary.html`、`summary.json`：停止时的事件统计、候选评论选择频率、限频原因、完整 agent 调用延迟中位值/P95，以及缺失宿主输入快照的请求编号。调用延迟不是纯推理或语音端到端延迟。
 - `manifest.json`：配置、会话键、运行状态、记录范围、错误和宿主覆盖情况。
 - `events.jsonl`：追加式原始时间线；失败、取消和未消费数据同样保留。
-- `artifacts/`：所有实际捕获的帧（按内容去重）、Kibitz 发送的完整请求、解析前保存的原始响应。
-- `audio/<来源>-<capture_epoch>/`：系统输出与麦克风分别保存，约60秒分段的 CAF 音频。
+- `capture/`：采集事件、按文件内容去重的截图、系统输出与麦克风各自约60秒分段的 CAF 音频。
+- `artifacts/`：Kibitz 发送的完整请求、解析前保存的原始响应和按版本归档的活动笔记。
 - `observer/`：宿主事件、按内容去重的上下文/历史消息/工具定义与结果，以及展开引用后的可读详情页。
 - `recording-error.json`：写入失败、队列超限或磁盘预算不足时的明确标记（磁盘完全不可写时无法保证该文件能建立）。
 
 报告按事件时间追加，并用同一请求 UUID 关联观察输入、宿主模型/工具事件、原始返回和执行结果；宿主钩子异步到达，因此文档的追加顺序可能晚于事件的实际时间，查看 time/runId 可对齐。截图编号贯穿整个运行，不会把模型没见过的帧补写成已解析。
+
+## 采集文件
+
+独立 Capture 默认写入 `~/.capture/runs/<run-id>/`，Kibitz 写入运行目录下的 `capture/`。两者使用同一套采集格式。独立 Capture 命令管理它自己的会话。拆分前的 Kibitz 运行将截图保存在 `artifacts/`，录音保存在 `audio/`。
+
+独立 Capture 会话的 `manifest.json` 记录采集状态。Kibitz 的运行清单通过 `capture_events` 指向采集索引。两者的采集索引 `events.jsonl` 每行包含 `seq`、`event`、`time`、`data`。活跃会话可按 `seq` 增量读取完整行，使用采集发生时间对齐各通道。截图事件的 `data` 有 `frame_id`、`captured_at` 和相对采集目录的 `artifact`。音频事件在 `data` 中提供 `source`、`capture_epoch` 与原生 `payload`，包含最终转写、缺口和录音分段状态。读录音时使用已关闭分段的 `artifact`。Kibitz 的报告链接到本次运行的采集文件，并保留模型输入、返回和宿主工具轨迹。
 
 ## 模型字段
 

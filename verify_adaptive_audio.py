@@ -13,8 +13,8 @@ import time
 import wave
 
 PROJECT = Path(__file__).resolve().parent
-sys.path.insert(0, str(PROJECT / 'skills/kibitz/scripts'))
-from audio_bridge import AudioBridge, prepare_helper
+sys.path.insert(0, str(PROJECT / 'skills/capture/scripts'))
+from capture_core.audio_bridge import AudioBridge, prepare_helper
 
 
 def main():

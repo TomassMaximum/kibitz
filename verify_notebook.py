@@ -16,7 +16,7 @@ PROJECT=Path(__file__).resolve().parent
 sys.path.insert(0,str(PROJECT/'skills/kibitz/scripts'))
 from kibitz import Worker
 from run_log import RunLog
-from audio_bridge import AudioBridge, prepare_helper
+from capture_core.audio_bridge import AudioBridge, prepare_helper
 from verify_log_context import png
 
 

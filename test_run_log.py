@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from test_kibitz import kibitz, options, agent_envelope
 from run_log import RunLog, rebuild, retention, feedback
-from audio_bridge import AudioBridge
+from capture_core.audio_bridge import AudioBridge
 
 
 class RunLogTests(unittest.TestCase):

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import time
 import uuid
-from audio_bridge import AudioBridge
+from .audio_bridge import AudioBridge
 
 ROOT = Path(__file__).parent
 

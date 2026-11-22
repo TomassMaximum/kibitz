@@ -450,7 +450,7 @@ final class AudioSession: NSObject, SCStreamDelegate, AVAudioPlayerDelegate {
         if !CGPreflightScreenCaptureAccess() {
             events.send(["event": "permission_required", "permission": "screen_system_audio"])
             guard CGRequestScreenCaptureAccess() else {
-                throw AudioFailure(message: "Allow Kibitz Audio (or the launching app) in System Settings > Privacy & Security > Screen & System Audio Recording, then restart companion")
+                throw AudioFailure(message: "Allow Kibitz Audio (or the launching app) in System Settings > Privacy & Security > Screen & System Audio Recording, then restart capture")
             }
         }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -703,8 +703,18 @@ final class AudioSession: NSObject, SCStreamDelegate, AVAudioPlayerDelegate {
         input?.finish()
         sink?.detachASR()
         sink?.archive?.close()
-        if flush { try? await analyzer?.finalizeAndFinishThroughEndOfInput() }
-        else { await analyzer?.cancelAndFinishNow() }
+        if flush {
+            do {
+                try await analyzer?.finalizeAndFinishThroughEndOfInput()
+            } catch {
+                events.send(["event": "gap", "reason": "asr_finalize_failed",
+                    "at": Events.date(Date().timeIntervalSince1970)])
+                await analyzer?.cancelAndFinishNow()
+            }
+            await results?.value
+        } else {
+            await analyzer?.cancelAndFinishNow()
+        }
         stopped = true
         events.send(["event": "stopped"])
     }

@@ -7,10 +7,10 @@ import unittest
 from unittest.mock import patch
 
 from test_kibitz import kibitz, options, agent_envelope
-from adaptive import Adaptive, CHANNELS, attention, interval
+from capture_core.adaptive import Adaptive, CHANNELS, attention, interval
 from companion_runtime import CompanionRuntime
-from system_bridge import SystemBridge
-from audio_bridge import AudioBridge
+from capture_core.system_bridge import SystemBridge
+from capture_core.audio_bridge import AudioBridge
 
 
 class FakeSystem:
@@ -122,7 +122,7 @@ class AdaptiveTests(unittest.TestCase):
                 def __init__(self, argv, **kwargs): Path(argv[-1]).write_bytes(b'frame')
                 def wait(self, **kwargs): return 0
                 def poll(self): return 0
-            with patch('companion_runtime.subprocess.Popen', Capture):
+            with patch('capture_core.inputs.subprocess.Popen', Capture):
                 runtime.sampler.thread.start()
                 try:
                     deadline = time.monotonic()+2
@@ -322,11 +322,11 @@ class AdaptiveTests(unittest.TestCase):
             timers = [threading.Timer(.3, lambda: change(True)),
                       threading.Timer(.65, lambda: change(False)),
                       threading.Timer(2.0, worker.stop)]
-            with (patch('companion_runtime.prepare_observer', return_value=Path('/fake')),
-                  patch('companion_runtime.SystemBridge', Watcher),
-                  patch('companion_runtime.prepare_helper', return_value=Path('/fake')),
-                  patch('companion_runtime.AudioBridge', Input),
-                  patch('companion_runtime.subprocess.Popen', Capture),
+            with (patch('capture_core.inputs.prepare_observer', return_value=Path('/fake')),
+                  patch('capture_core.inputs.SystemBridge', Watcher),
+                  patch('capture_core.inputs.prepare_helper', return_value=Path('/fake')),
+                  patch('capture_core.inputs.AudioBridge', Input),
+                  patch('capture_core.inputs.subprocess.Popen', Capture),
                   patch.object(kibitz.signal, 'signal')):
                 try:
                     for timer in timers: timer.start()
@@ -340,6 +340,19 @@ class AdaptiveTests(unittest.TestCase):
             self.assertFalse(worker.state['monitoring'])
             self.assertFalse(json.loads((home/'intent.json').read_text())['enabled'])
             self.assertFalse(worker.runtime.resume())
+            capture = Path(worker.state['capture_directory'])
+            raw = [json.loads(line) for line in (capture/'events.jsonl').read_text().splitlines()]
+            frames = [entry['data'] for entry in raw if entry['event'] == 'frame']
+            self.assertGreater(len(frames), 2)
+            run = capture.parent
+            report = [json.loads(line) for line in (run/'events.jsonl').read_text().splitlines()]
+            self.assertEqual(
+                [(frame['frame_id'], 'capture/'+frame['artifact']) for frame in frames],
+                [(entry['data']['frame_id'], entry['data']['artifact'])
+                 for entry in report if entry['event'] == 'frame'])
+            self.assertFalse(list((run/'artifacts').glob('*.jpg')))
+            self.assertEqual(len(list((capture/'frames').glob('*.jpg'))), 1)
+            self.assertTrue(all((capture/frame['artifact']).read_bytes() == b'frame' for frame in frames))
 
 
 if __name__ == '__main__':

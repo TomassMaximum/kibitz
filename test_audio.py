@@ -8,7 +8,7 @@ import threading
 import unittest
 
 from test_kibitz import kibitz, options, envelope, request_payload
-from audio_bridge import AudioBridge
+from capture_core.audio_bridge import AudioBridge
 
 
 def segment(ident, text='测试台词', final=True):
@@ -291,11 +291,11 @@ for line in sys.stdin:
                 def start(self, **kwargs): pass
                 def close(self): pass
                 def snapshot(self): return dict(known=True, pause_reasons=[])
-            with (patch('companion_runtime.prepare_helper', return_value=Path('/fake')),
-                 patch('companion_runtime.prepare_observer', return_value=Path('/fake-system')),
-                 patch('companion_runtime.SystemBridge', System),
-                 patch('companion_runtime.Sampler.loop', return_value=None),
-                 patch('companion_runtime.AudioBridge', Capture),
+            with (patch('capture_core.inputs.prepare_helper', return_value=Path('/fake')),
+                 patch('capture_core.inputs.prepare_observer', return_value=Path('/fake-system')),
+                 patch('capture_core.inputs.SystemBridge', System),
+                 patch('capture_core.inputs.Sampler.loop', return_value=None),
+                 patch('capture_core.inputs.AudioBridge', Capture),
                  patch.object(kibitz.signal, 'signal')):
                 with self.assertRaisesRegex(RuntimeError, 'Microphone permission denied'):
                     worker.run(once=True)

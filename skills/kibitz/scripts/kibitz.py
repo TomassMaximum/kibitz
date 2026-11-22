@@ -18,11 +18,18 @@ import threading
 import time
 import uuid
 from zoneinfo import ZoneInfo
-from audio_bridge import AudioBridge, prepare_helper
+CAPTURE_SCRIPTS = Path(__file__).resolve().parents[2] / 'capture' / 'scripts'
+if not (CAPTURE_SCRIPTS / 'capture_core').is_dir():
+    raise SystemExit('Install the capture skill beside kibitz in the same skills directory.')
+sys.path.insert(0, str(CAPTURE_SCRIPTS))
+
+from capture_core.adaptive import attention as validate_attention
+from capture_core.archive import CaptureArchive
+from capture_core.audio_bridge import AudioBridge, prepare_helper
+from capture_core.inputs import check_screen_frame, screen_capture_command
 from agent_backend import (command as agent_command, parameters as agent_parameters,
                            parse_envelope as parse_agent_envelope, session_key)
 from gateway_transport import GatewayTransport
-from adaptive import attention as validate_attention
 from companion_runtime import CompanionRuntime
 from run_log import RunLog, rebuild as rebuild_report, feedback as record_feedback
 from activity_notebook import Notebook
@@ -287,13 +294,14 @@ class Worker:
             write_json(self.home / 'intent.json', dict(enabled=False, updated_at=now()))
         except OSError:
             pass
-        if self.runtime:
-            self.runtime.sampler.pause()
         self.terminate_child(graceful=True)
-        if self.audio:
-            self.audio.cancel()
-        if self.microphone:
-            self.microphone.cancel()
+        if self.runtime:
+            self.runtime.cancel_inputs()
+        else:
+            if self.audio:
+                self.audio.cancel()
+            if self.microphone:
+                self.microphone.cancel()
 
     def abort_agent(self, request_id):
         if self.gateway and not self.gateway.dispatched:
@@ -507,10 +515,8 @@ class Worker:
             capture_ms = self.runtime.sampler.last_ms
         else:
             image = folder / (uuid.uuid4().hex + '.jpg')
-            self.command(['/usr/sbin/screencapture', '-x', '-D', str(self.args.display),
-                          '-t', 'jpg', str(image)], timeout=10)
-            if not image.exists() or image.stat().st_size == 0:
-                raise RuntimeError('No screenshot; check macOS Screen Recording permission')
+            self.command(screen_capture_command(self.args.display, image), timeout=10)
+            check_screen_frame(image)
             captured_at = now()
             self.log_frame(image, captured_at)
             self.frames.append((image, captured_at))
@@ -522,10 +528,13 @@ class Worker:
         context_file = self.home / 'context.md'
         context = context_file.read_text() if context_file.exists() else DEFAULT_CONTEXT.read_text()
         notes = self.pending_notes()
-        audio_context = (self.audio.pending(max_segments=200) if self.runtime else self.audio.pending()) if self.audio else dict(
-            status=dict(enabled=False, status='disabled'), segments=[], gaps=[])
-        microphone_context = (self.microphone.pending(max_segments=200) if self.runtime else self.microphone.pending()) if self.microphone else dict(
-            status=dict(enabled=False, status='disabled'), segments=[], gaps=[])
+        if self.runtime:
+            audio_context = self.runtime.audio_view('system_audio')
+            microphone_context = self.runtime.audio_view('microphone')
+        else:
+            disabled = dict(status=dict(enabled=False, status='disabled'), segments=[], gaps=[])
+            audio_context = self.audio.pending() if self.audio else disabled
+            microphone_context = self.microphone.pending() if self.microphone else disabled
         frame_records = [self.log.frame(path, stamp) for path, stamp in self.frames] if self.log else []
         self.observation_frames = frame_records
         message = ('Kibitz 内部观察事件。当前时间：' + now()
@@ -595,11 +604,14 @@ class Worker:
             consumed = [name for name, data in [('system_audio', audio_context),
                         ('microphone', microphone_context)] if data['segments']]
             self.runtime.after_reply(reply, sequence, consumed)
+            self.runtime.acknowledge_audio('system_audio', audio_context)
+            self.runtime.acknowledge_audio('microphone', microphone_context)
+        else:
+            if self.audio:
+                self.audio.acknowledge(audio_context)
+            if self.microphone:
+                self.microphone.acknowledge(microphone_context)
         self.acknowledge_notes(notes)
-        if self.audio:
-            self.audio.acknowledge(audio_context)
-        if self.microphone:
-            self.microphone.acknowledge(microphone_context)
         model_ms = round((time.monotonic() - model_started) * 1000)
         self.state.update(summary=reply['summary'], activity_notes=reply['activity_notes'] if not self.notebook else '',
                           last_observed_at=captured_at,
@@ -700,7 +712,7 @@ class Worker:
                 system_audio=not self.args.no_system_audio, microphone=not self.args.no_microphone,
                 archive_audio=not getattr(self.args, 'no_audio_archive', False)),
                 max_bytes=int(getattr(self.args, 'log_max_gib', 20)*1024**3),
-                retention_days=getattr(self.args, 'log_retention_days', 7))
+                retention_days=getattr(self.args, 'log_retention_days', 7), captures=not initialize)
             self.state.update(run_id=self.log.path.name, run_directory=str(self.log.path),
                               report_markdown=str(self.log.path/'report.md'), report_html=str(self.log.path/'report.html'))
             if not once and not initialize:
@@ -709,8 +721,13 @@ class Worker:
             frame_root = self.args.workspace / 'state' / 'kibitz'
             frame_root.mkdir(parents=True, exist_ok=True, mode=0o700)
             with tempfile.TemporaryDirectory(prefix='frames-', dir=frame_root) as folder:
+                capture = None
                 try:
-                    self.runtime = CompanionRuntime(self, Path(folder))
+                    if not initialize:
+                        capture = CaptureArchive(self.log.path/'capture')
+                        self.state['capture_directory'] = str(self.log.path/'capture')
+                        self.save()
+                    self.runtime = CompanionRuntime(self, Path(folder), archive=capture)
                     self.interruption = self.runtime.interrupt
                     self.runtime.start(capture=not initialize)
                     if initialize:
@@ -736,9 +753,9 @@ class Worker:
                         print(json.dumps(self.state['agent_session'], ensure_ascii=False))
                         return
                     while not self.stopping.is_set():
+                        if self.log.error or capture.error:
+                            raise RuntimeError(self.log.error or capture.error)
                         try:
-                            if self.log.error:
-                                raise RuntimeError(self.log.error)
                             self.runtime.recover_watcher()
                             self.runtime.health()
                             if self.runtime.pause.is_set():
@@ -782,18 +799,19 @@ class Worker:
                         if self.runtime:
                             self.runtime.close()
                     finally:
-                        self.close_transport()
-                        if self.log:
+                        try:
+                            if capture:
+                                capture.close()
+                                if capture.error:
+                                    self.log.fail(capture.error)
+                        finally:
+                            self.close_transport()
                             self.log.close(self.state.get('last_error'))
-                    for name, bridge in [('system_audio', self.audio), ('microphone', self.microphone)]:
-                        if bridge:
-                            bridge.close()
-                        elif self.state[name]['status'] not in ('disabled', 'not_started', 'stopped'):
-                            self.state[name]['status'] = 'error' if self.state['last_error'] else 'stopped'
-                    self.state['running'] = False
-                    self.state['monitoring'] = False
-                    self.state['stopped_at'] = now()
-                    self.save()
+                            for name in ('system_audio', 'microphone'):
+                                if self.state[name]['status'] not in ('disabled', 'not_started', 'stopped'):
+                                    self.state[name]['status'] = 'error' if self.state['last_error'] else 'stopped'
+                            self.state.update(running=False, monitoring=False, stopped_at=now())
+                            self.save()
 
 
 def status(home):

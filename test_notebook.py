@@ -8,7 +8,7 @@ import unittest
 
 from test_kibitz import kibitz, options
 from activity_notebook import Notebook
-from audio_bridge import AudioBridge
+from capture_core.audio_bridge import AudioBridge
 from companion_runtime import CompanionRuntime
 from test_adaptive import FakeSystem
 from run_log import RunLog

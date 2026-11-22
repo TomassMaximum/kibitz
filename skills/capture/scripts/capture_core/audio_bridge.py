@@ -35,9 +35,9 @@ def prepare_helper(home):
         info = dict(CFBundleIdentifier='com.kibitz.audio', CFBundleExecutable='KibitzAudio',
                     CFBundleName='Kibitz Audio', CFBundlePackageType='APPL',
                     CFBundleVersion='1', LSUIElement=True, LSMinimumSystemVersion='26.0',
-                    NSScreenCaptureUsageDescription='Kibitz listens to computer audio for companion context.',
-                    NSMicrophoneUsageDescription='Kibitz listens to microphone audio for companion context when enabled.',
-                    NSSpeechRecognitionUsageDescription='Kibitz transcribes computer audio on this Mac.')
+                    NSScreenCaptureUsageDescription='Captures computer audio when a recording is started.',
+                    NSMicrophoneUsageDescription='Captures microphone audio when enabled for a recording.',
+                    NSSpeechRecognitionUsageDescription='Transcribes captured audio on this Mac.')
         (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
         result = subprocess.run([swift, '-parse-as-library', '-swift-version', '5', '-O',
                                  str(SOURCE), str(guard), '-o', str(executable)],
@@ -65,6 +65,8 @@ class AudioBridge:
         self.process = None
         self.reader = None
         self.closing = False
+        self.flush_on_stop = True
+        self.interruption = None
         self.segments = deque()
         self.gaps = deque(maxlen=32)
         self.gap_count = 0
@@ -79,6 +81,8 @@ class AudioBridge:
                          microphone=source == 'microphone', segments_received=0)
 
     def start(self, timeout=45):
+        if self.closing or (self.interruption and self.interruption.is_set()):
+            raise InterruptedError('Capture interrupted')
         self.process = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
         self.info['helper_pid'] = self.process.pid
@@ -87,14 +91,14 @@ class AudioBridge:
         deadline = time.monotonic() + timeout
         with self.condition:
             while self.info['status'] not in ('ready', 'error'):
-                if self.closing:
-                    raise InterruptedError('Companion stopped')
+                if self.closing or (self.interruption and self.interruption.is_set()):
+                    raise InterruptedError('Capture interrupted')
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise RuntimeError('System audio startup timed out; check screen/system audio permission')
                 self.condition.wait(min(remaining, 0.25))
-            if self.closing:
-                raise InterruptedError('Companion stopped')
+            if self.closing or (self.interruption and self.interruption.is_set()):
+                raise InterruptedError('Capture interrupted')
             if self.info['status'] == 'error':
                 raise RuntimeError(self.info['error'])
 
@@ -264,10 +268,13 @@ class AudioBridge:
                 raise RuntimeError('Microphone suppression state mismatch')
 
     def cancel(self, flush=True):
-        self.closing = True
+        with self.condition:
+            if not self.closing:
+                self.flush_on_stop = flush
+                self.closing = True
         if self.process and self.process.poll() is None:
             try:
-                self.send(dict(command='stop', flush=flush))
+                self.send(dict(command='stop', flush=self.flush_on_stop))
             except (OSError, RuntimeError):
                 pass
         with self.condition:
@@ -275,10 +282,12 @@ class AudioBridge:
 
     def close(self):
         self.cancel()
+        error = None
         if self.process:
             try:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
+                error = 'Native capture did not finish within the shutdown deadline'
                 self.process.kill()
                 self.process.wait(timeout=3)
             try:
@@ -287,7 +296,15 @@ class AudioBridge:
                 pass
             if self.reader:
                 self.reader.join(timeout=2)
+                if self.reader.is_alive():
+                    error = error or 'Native capture output did not drain before shutdown'
             self.process.stdout.close()
+            if self.process.returncode and self.flush_on_stop:
+                error = error or f'Native capture exited with status {self.process.returncode}'
         with self.condition:
-            if self.info['status'] != 'error':
+            if error:
+                self.info.update(status='error', error=error)
+            elif self.info['status'] != 'error':
                 self.info['status'] = 'stopped'
+        if error and self.on_event:
+            self.on_event(dict(event='recording_error', message=error))

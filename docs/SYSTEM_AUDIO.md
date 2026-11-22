@@ -4,7 +4,9 @@
 
 ## 本版链路
 
-`ScreenCaptureKit 系统音频 / 麦克风 → 各自的 SoundAnalysis 人声检测 → 按需 Apple SpeechAnalyzer / SpeechTranscriber → 分来源的最终语句队列 → 同一 OpenClaw 陪伴会话`
+`ScreenCaptureKit 系统音频 / 麦克风 → 各自的 SoundAnalysis 人声检测 → 按需 Apple SpeechAnalyzer / SpeechTranscriber → 分来源的最终语句`
+
+独立 Capture Skill 将最终语句和录音分段信息写入采集会话。会议 Agent 等消费者读取 `events.jsonl` 和其中引用的 CAF 文件，可通过 `source` 区分系统音频与麦克风。Kibitz 将选中的最终语句交给同一个 OpenClaw 陪伴会话。独立命令见 [README](../README.md#独立采集)。
 
 两路原生辅助进程独立持续采集/检测，检测到人声时启动转写，静音后按三路关注度结束转写器；截图独立，Python 串行执行 agent 轮次。锁屏、合盖、休眠或会话不活跃时连声音检测一并停止，符合恢复条件后重建输入。详细调度与边界见 [连续控频](ADAPTIVE.md)。默认采集全部系统音频与系统默认麦克风；--no-system-audio、--no-microphone 分别关闭，二者一起指定才仅看屏。--audio-app bundle-id 仅限定系统音频，不过滤环境音，也不能自动分开同一浏览器的标签页。没有额外视觉子模型或陪伴 agent。
 
@@ -28,7 +30,7 @@
 
 ## 使用与故障
 
-- macOS 26+、Apple Silicon；构建需要对应 SDK 的 swiftc。辅助程序编译到 ~/.kibitz/bin/KibitzAudio.app，使用固定应用标识并本机签名，源码留在项目 skills/kibitz/scripts/system_audio.swift；不提交机器相关二进制。
+- 需要 macOS 26+、Apple Silicon 和对应 SDK 的 `swiftc`。辅助程序使用固定应用标识在本机编译签名。独立采集默认使用 `~/.capture/bin/KibitzAudio.app`，Kibitz 默认使用 `~/.kibitz/bin/KibitzAudio.app`。两者共用 [Swift 源码](../skills/capture/scripts/capture_core/system_audio.swift)。
 - audio-setup 只检查语音资源、API 与录制权限；--download-assets 可提前准备所选语言。开始采集时也按苹果资源接口准备必要模型。首次准备可能需要网络；正常转写在本机执行。
 - audio-test --seconds 15 测试系统音频；audio-test --microphone --seconds 15 单独测试默认麦克风。只返回本机状态与转写，不采屏、不调用模型、不发通知、不自动播报。
 - 开始陪伴后，status.system_audio.status 与 status.microphone.status 应为 ready。麦克风需要独立权限；缺失时通过系统正常授权流程请求，拒绝则明确报错，必要时到系统设置隐私与安全性开启后重启。不会自动修改权限。
