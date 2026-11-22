@@ -49,7 +49,8 @@ def record(directory, config, stopping):
                     display=config['display'], screen=config['screen'],
                     system_audio=config['system_audio'], microphone=config['microphone'],
                     audio_language=config['audio_language'], audio_apps=config['audio_app'],
-                    archive=archive, max_screen_interval=config['screen_interval'])
+                    archive=archive, max_screen_interval=config['screen_interval'],
+                    fixed_screen_interval=config.get('fixed_screen_interval'))
                 try:
                     runtime.start()
                     capture_loop(runtime, archive, directory, stopping)

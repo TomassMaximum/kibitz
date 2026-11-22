@@ -1,4 +1,4 @@
-// Persistent process, public OpenClaw SDK, ordinary full agent RPCs.
+// Persistent process for OpenClaw Gateway agent RPCs.
 // Authentication remains inside OpenClaw. No credentials are printed or copied.
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -81,11 +81,15 @@ async function handle(message) {
   active = run;
   const begin = performance.now();
   try {
+    const meetingModel = p.modelRun === true && /^meeting-[a-f0-9]{32}-[a-f0-9]{10}$/.test(p.sessionKey.split(':').at(-1));
     const response = await rpc('agent', {
       agentId: p.agentId, sessionKey: p.sessionKey, message: p.message,
       ...(p.model ? { model: p.model } : {}), timeout: p.timeout, thinking: 'off',
-      deliver: false, promptMode: 'full', bootstrapContextMode: 'full',
-      bootstrapContextRunKind: 'default', cleanupBundleMcpOnRunEnd: true,
+      deliver: false,
+      ...(meetingModel
+        ? { modelRun: true, promptMode: 'none', attachments: p.attachments ?? [] }
+        : { promptMode: 'full', bootstrapContextMode: 'full',
+            bootstrapContextRunKind: 'default', cleanupBundleMcpOnRunEnd: true }),
       idempotencyKey: message.id,
     }, { timeoutMs: (p.timeout + 10) * 1000, extra: { signal: controller.signal } });
     active = null;

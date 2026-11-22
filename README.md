@@ -46,6 +46,10 @@ python3 skills/capture/scripts/capture.py delete RUN_ID
 
 开启截图时可加 `--screen-interval` 指定空闲截图间隔上限，默认 5 秒。采集节奏可根据本地信号短时加快。系统暂停保护仍生效。详见 [自动暂停与控频](docs/ADAPTIVE.md) 和 [系统音频与麦克风](docs/SYSTEM_AUDIO.md)。
 
+## 项目会议
+
+Meeting Skill 从知识库项目页启动。会前读取项目及相关资料，会议中每五秒采集画面并整理新转写，结束后把纪要、确认的决定和行动项写回项目知识库。macOS 菜单栏和全局快捷键可用于全屏会议。安装、快捷键与命令见 [项目会议](skills/meeting/SKILL.md)。
+
 ## 安装 Kibitz
 
 需要已配置好的 OpenClaw、可读取图像的模型及正常的主 agent 工作区。当前版本在本机 OpenClaw `2026.7.1-2` 验证，其他版本须确认公开 Gateway SDK 与观察钩子兼容；SDK 不兼容时可显式选择 `--agent-transport cli`。

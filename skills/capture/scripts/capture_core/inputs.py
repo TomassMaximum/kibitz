@@ -167,7 +167,7 @@ class CaptureRuntime:
     def __init__(self, folder, stopping, helper_home, *, display=1, screen=True,
                  system_audio=False, microphone=False, frames=2, audio_language='zh_CN',
                  audio_apps=(), archive=None, archive_audio=True, max_screen_interval=None,
-                 timestamp=None, inputs=None, on_pause=None):
+                 timestamp=None, inputs=None, on_pause=None, fixed_screen_interval=None):
         self.stopping = stopping
         self.helper_home = helper_home
         self.display = display
@@ -178,6 +178,7 @@ class CaptureRuntime:
         self.archive = archive
         self.archive_audio = archive_audio
         self.max_screen_interval = max_screen_interval
+        self.fixed_screen_interval = fixed_screen_interval
         self.timestamp = timestamp or (lambda: datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
         self.inputs = inputs if inputs is not None else self
         if inputs is None:
@@ -280,7 +281,9 @@ class CaptureRuntime:
 
     def schedule(self):
         result = self.adaptive.snapshot()
-        if self.max_screen_interval is not None:
+        if self.fixed_screen_interval is not None:
+            result['screen_interval_s'] = self.fixed_screen_interval
+        elif self.max_screen_interval is not None:
             result['screen_interval_s'] = min(result['screen_interval_s'], self.max_screen_interval)
         return result
 
