@@ -50,7 +50,8 @@ def record(directory, config, stopping):
                     system_audio=config['system_audio'], microphone=config['microphone'],
                     audio_language=config['audio_language'], audio_apps=config['audio_app'],
                     archive=archive, max_screen_interval=config['screen_interval'],
-                    fixed_screen_interval=config.get('fixed_screen_interval'))
+                    fixed_screen_interval=config.get('fixed_screen_interval'),
+                    exclude_screen_bundle=config.get('exclude_screen_bundle'))
                 try:
                     runtime.start()
                     capture_loop(runtime, archive, directory, stopping)

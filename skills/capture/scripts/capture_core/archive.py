@@ -41,7 +41,7 @@ class CaptureArchive:
             self.sequence += 1
             return event
 
-    def frame(self, path, captured_at):
+    def frame(self, path, captured_at, changed=None):
         path = Path(path)
         with self.lock:
             if self.error or self.events.closed:
@@ -64,6 +64,8 @@ class CaptureArchive:
                 self.error = f'Capture frame could not be written: {error}'
                 raise RuntimeError(self.error) from error
             item = dict(frame_id=ident, captured_at=captured_at, artifact=artifact)
+            if changed is not None:
+                item['changed'] = changed
             if self.emit('frame', item) is None:
                 raise RuntimeError(self.error or 'Capture archive is closed')
             self.frame_count += 1

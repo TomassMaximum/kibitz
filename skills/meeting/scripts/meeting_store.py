@@ -1,5 +1,6 @@
 """Project context and durable meeting artifacts."""
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,11 @@ import re
 import tempfile
 
 
-def write_text(path, text, mode=0o600, expected=None):
+UNCHECKED = object()
+NO_LIVE_EVIDENCE = '本次录制没有可辨认的语音或屏幕文字。'
+
+
+def write_text(path, text, mode=0o600, expected=UNCHECKED):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, encoding='utf-8',
                                      mode='w') as handle:
@@ -17,8 +22,10 @@ def write_text(path, text, mode=0o600, expected=None):
             handle.flush()
             os.fsync(handle.fileno())
             temporary.chmod(mode)
-            if expected is not None and path.read_text(encoding='utf-8') != expected:
-                raise RuntimeError('归档时项目页已更新，请重试以合并会议结论')
+            if expected is not UNCHECKED:
+                current = path.read_text(encoding='utf-8') if path.exists() else None
+                if current != expected:
+                    raise RuntimeError('归档时会议索引已更新，请重试')
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
@@ -32,48 +39,19 @@ def read_json(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def project_path(brain, project):
-    relative = Path(project)
-    if relative.is_absolute() or relative.suffix != '.md' or '..' in relative.parts:
-        raise ValueError('请选择知识库内的 Markdown 项目页')
-    path = (brain / relative).resolve(strict=True)
-    if not path.is_relative_to(brain) or not path.is_file():
-        raise ValueError('请选择知识库内的 Markdown 项目页')
-    if any(char in path.relative_to(brain).as_posix() for char in '[]|#\r\n'):
-        raise ValueError('项目路径包含知识库双链无法使用的字符')
-    return path
-
-
-def load_context(brain, project, references=()):
-    page = project_path(brain, project)
-    text = page.read_text(encoding='utf-8')
-    paths = [page]
-    if (brain / 'README.md').is_file():
-        paths.append(project_path(brain, 'README.md'))
-    paths.extend(project_path(brain, relative) for relative in references)
-    nodes = {}
-    for path in brain.glob('entities/**/*.md'):
-        nodes.setdefault(path.stem, []).append(path)
-    for link in re.findall(r'!?\[\[([^\]|#]+)', text):
-        target = link if link.endswith('.md') else link + '.md'
-        matches = nodes.get(Path(link).stem, [])
-        candidates = [brain / target, page.parent / target]
-        if len(matches) == 1:
-            candidates.extend(matches)
-        for candidate in candidates:
-            if candidate.is_file() and candidate.resolve().is_relative_to(brain):
-                paths.append(candidate.resolve())
-                break
+def local_context(paths):
     result = []
     remaining = 36_000
     for path in dict.fromkeys(paths):
-        if len(result) >= 16 or remaining <= 0:
+        if not remaining:
             break
-        content = text if path == page else path.read_text(encoding='utf-8')
-        limit = min(remaining, 12_000 if path == page else 4_000)
-        result.append(dict(path=path.relative_to(brain).as_posix(),
-                           text=content[:limit], truncated=len(content) > limit))
-        remaining -= min(len(content), limit)
+        if not path.is_file() or path.suffix.lower() not in {'.md', '.txt'}:
+            raise ValueError('背景资料需要是已选定的 Markdown 或文本文件')
+        limit = min(remaining, 8_000)
+        with path.open(encoding='utf-8') as handle:
+            content = handle.read(limit + 1)
+        result.append(dict(path=str(path), text=content[:limit], truncated=len(content) > limit))
+        remaining -= len(content[:limit])
     return result
 
 
@@ -90,7 +68,7 @@ LABELS = {'decision': '已确认决定', 'action': '行动项', 'proposal': '提
 
 
 def evidence_label(event):
-    at = datetime.fromisoformat(event['at']).astimezone().strftime('%H:%M:%S')
+    at = datetime.fromisoformat(event['at'].replace('Z', '+00:00')).astimezone().strftime('%H:%M:%S')
     return f'{at} · #{event["id"]}'
 
 
@@ -104,45 +82,114 @@ def entry_line(item, evidence):
     return '- ' + markdown_text(item['text']) + '（' + '，'.join(suffix) + '）'
 
 
-def publish(brain, state, minutes, evidence):
-    page = project_path(brain, state['project'])
-    ident = state['meeting_id']
-    path = brain / 'events' / 'meetings' / f'{ident}.md'
-    if not path.resolve().is_relative_to(brain):
-        raise ValueError('会议归档目录超出知识库')
-    relative = path.relative_to(brain).with_suffix('').as_posix()
-    project = page.relative_to(brain).with_suffix('').as_posix()
-    title = markdown_text(state['title'])
-    sections = [f'# {title}', f'项目 [[{project}]]',
-                '开始时间 ' + state['created_at'], '覆盖状态 ' + state['coverage'],
-                '## 摘要\n\n' + markdown_text(minutes['summary'])]
+def validate(value, evidence):
+    if not isinstance(value, dict) or not isinstance(value.get('summary'), str) or not value['summary'].strip():
+        raise ValueError('纪要需要非空 summary')
+    items = value.get('items')
+    if not isinstance(items, list) or len(items) > 150:
+        raise ValueError('纪要需要 items 列表，最多 150 项')
+    background = value.get('background', [])
+    if not isinstance(background, list) or not all(isinstance(line, str) for line in background):
+        raise ValueError('background 需要文本列表')
+    for item in items:
+        if not isinstance(item, dict) or item.get('kind') not in LABELS:
+            raise ValueError('会议事项类型无效')
+        refs = item.get('evidence')
+        if not isinstance(refs, list) or not refs or any(type(ref) is not int or ref not in evidence for ref in refs):
+            raise ValueError('会议事项需要引用实际截图或转写事件')
+        if not isinstance(item.get('text'), str) or not item['text'].strip():
+            raise ValueError('会议事项需要非空 text')
+        if any(not isinstance(item.get(field, ''), str) for field in ('owner', 'due')):
+            raise ValueError('负责人和日期需要文本')
+    return value
+
+
+def publish(root, state, minutes, evidence):
+    base = root / 'meetings'
+    path = base / f'{state["created_at"][:10]}-{state["meeting_id"]}.md'
+    index = base / 'INDEX.md'
+    if any(p.is_symlink() or not p.resolve().is_relative_to(root) for p in (base, path, index)):
+        raise ValueError('会议归档路径须在知识库内')
+    mode = 0o644
+    title = markdown_text(minutes.get('title') or state['title'])
+    sections = [f'# {title}', '录制开始 ' + state['created_at'] + '  ·  录制结束 ' + state['finished_at'],
+                '覆盖状态 ' + state['coverage'], '## 摘要\n\n' + markdown_text(minutes['summary'])]
     for kind, label in LABELS.items():
         lines = [entry_line(item, evidence) for item in minutes['items'] if item['kind'] == kind]
         if lines:
             sections.append('## ' + label + '\n\n' + '\n'.join(lines))
-    write_text(path, '\n\n'.join(sections) + '\n')
-
-    begin = '<!-- kibitz-meeting:' + ident + ' -->'
-    end = '<!-- /kibitz-meeting:' + ident + ' -->'
-    confirmed = [item for item in minutes['items'] if item['kind'] in ('decision', 'action')]
-    links = [f'- [[{relative}|会议纪要]] · {title}']
-    for item in confirmed:
-        line = entry_line(item, evidence)
-        links.append(f'  - {LABELS[item["kind"]]} · {line[2:]}')
-    block = '\n'.join([begin, *links, end])
-    original = page.read_text(encoding='utf-8')
-    if begin in original:
-        pattern = re.escape(begin) + r'.*?' + re.escape(end)
-        updated, count = re.subn(pattern, lambda _: block, original, flags=re.DOTALL)
-        if count != 1:
-            raise ValueError('项目页中的会议引用块不完整或重复')
+    if minutes.get('background'):
+        sections.append('## 知识库背景\n\n' + '\n'.join('- ' + markdown_text(line) for line in minutes['background']))
+    sections.append('## 来源\n\n会议内容来自本地采集的截图或语音转写。条目后的时间采用录制设备时区，编号对应原始采集事件。')
+    text = '\n\n'.join(sections) + '\n'
+    if path.exists():
+        if path.read_text(encoding='utf-8') != text:
+            raise ValueError('同一会议已有不同内容的纪要，保留现有归档')
     else:
-        heading = '## 会议记录'
-        if re.search(r'^## 会议记录\s*$', original, flags=re.MULTILINE):
-            updated = re.sub(r'^(## 会议记录)[ \t]*$', lambda m: m[1] + '\n\n' + block,
-                             original, count=1, flags=re.MULTILINE)
-        else:
-            updated = original.rstrip() + '\n\n' + heading + '\n\n' + block + '\n'
-    if updated != original:
-        write_text(page, updated, mode=page.stat().st_mode & 0o777, expected=original)
-    return str(path)
+        write_text(path, text, mode=mode, expected=None)
+    original = index.read_text(encoding='utf-8') if index.exists() else None
+    link = f'[{title}]({path.name})'
+    if f']({path.name})' not in (original or ''):
+        updated = (original or '# 会议纪要\n').rstrip() + f'\n\n- {state["created_at"][:10]} {link}\n'
+        write_text(index, updated, mode=mode, expected=original)
+    return str(path), sha256(text.encode('utf-8')).hexdigest()
+
+
+def clean_archived_media(run, state, data):
+    """Called under the meeting lease. Never use event-supplied paths for deletion."""
+    capture = run / 'capture'
+    events = capture / 'events.jsonl'
+    if (run.name != state['meeting_id'] or run.is_symlink() or run.parent.is_symlink()
+            or capture.is_symlink() or events.is_symlink() or capture.resolve() != data.directory):
+        raise ValueError('采集目录与本场会议不匹配')
+    if data.offset != events.stat().st_size:
+        raise ValueError('采集记录尚未完整读取')
+    path = Path(state['archive'])
+    index = path.parent / 'INDEX.md'
+    archived = path.read_bytes()
+    if (sha256(archived).hexdigest() != state['archive_sha256']
+            or f']({path.name})' not in index.read_text(encoding='utf-8')):
+        raise ValueError('纪要或会议索引回读不一致')
+
+    audio = capture / 'audio'
+    frames = capture / 'frames'
+    targets = []
+    for folder, suffix in ((audio, '.caf'), (frames, '.jpg')):
+        if folder.is_symlink():
+            raise ValueError('采集媒体目录不能是符号链接')
+        if not folder.exists():
+            continue
+        for directory, children, files in os.walk(folder, onerror=_walk_error):
+            base = Path(directory)
+            if any((base / child).is_symlink() for child in children):
+                raise ValueError('媒体子目录不能是符号链接')
+            for name in files:
+                item = base / name
+                if item.suffix.lower() == suffix and not item.is_symlink() and item.is_file():
+                    targets.append(item)
+    lines = [f"[{item['at']}] #{item['id']} {item['source']}  {item['text'].strip()}\n"
+             for item in data.evidence.values() if item.get('text', '').strip()]
+    if not lines:
+        summary = read_json(run / 'minutes.json')['summary'].strip()
+        if (any(p.suffix.lower() == '.caf' for p in targets)
+                or not any('image' in item for item in data.evidence.values())
+                or not summary or summary == NO_LIVE_EVIDENCE
+                or '## 摘要\n\n' + markdown_text(summary) + '\n' not in archived.decode('utf-8')):
+            raise ValueError('缺少可辨认的语音转写或画面纪要')
+    if lines:
+        transcript = run / 'transcript.txt'
+        text = ''.join(lines)
+        if transcript.is_symlink():
+            raise ValueError('转写文件不能是符号链接')
+        if not transcript.exists():
+            write_text(transcript, text, expected=None)
+        if transcript.read_text(encoding='utf-8') != text:
+            raise ValueError('本地转写回读不一致')
+        state['transcript'] = str(transcript)
+    for item in targets:
+        item.unlink()
+    return len(targets)
+
+
+def _walk_error(error):
+    raise error

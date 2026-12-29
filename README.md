@@ -48,7 +48,11 @@ python3 skills/capture/scripts/capture.py delete RUN_ID
 
 ## 项目会议
 
-Meeting Skill 从知识库项目页启动。会前读取项目及相关资料，会议中每五秒采集画面并整理新转写，结束后把纪要、确认的决定和行动项写回项目知识库。macOS 菜单栏和全局快捷键可用于全屏会议。安装、快捷键与命令见 [项目会议](skills/meeting/SKILL.md)。
+Meeting Skill 由当前 Agent 启动 Kibitz 采集，并使用所选项目的知识背景整理会议。用户说「结束会议」后，Agent 停止录制、核对本地证据并归档纪要。macOS 菜单栏可独立控制录制。[使用说明](skills/meeting/SKILL.md)
+
+**实时会议**需要已登录的 Codex CLI。运行 `skills/meeting/macos/build.sh` 构建菜单栏 App，明确选择实时窗口可获得翻译、滚动摘要和会中追问。实时模式会把转写、OCR 和相关背景交给 Codex，图片需单独开启。开始前确认录制和处理权限。普通会议默认不开实时分析。
+
+**数据留存**　归档并回读校验成功后，Kibitz 会清理本场录音和截图，保留转写与纪要。需要原始媒体时请在归档前另存。默认不向共享仓库发布。
 
 ## 安装 Kibitz
 

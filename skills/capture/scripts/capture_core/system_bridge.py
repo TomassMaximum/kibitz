@@ -41,6 +41,7 @@ class SystemBridge(AudioBridge):
         self.last_update = 0
         self.info = dict(status='starting', known=False, pause_reasons=['system_state_unknown'])
         self.fingerprints = {}
+        self.screens = {}
 
     def accept(self, event):
         callback = None
@@ -53,6 +54,8 @@ class SystemBridge(AudioBridge):
                 callback = dict(self.info)
             elif event.get('event') == 'fingerprint':
                 self.fingerprints[event['id']] = event['pixels']
+            elif event.get('event') == 'screen':
+                self.screens[event['id']] = event
             self.condition.notify_all()
         if callback is not None:
             self.changed(callback)
@@ -72,14 +75,23 @@ class SystemBridge(AudioBridge):
             return data
 
     def fingerprint(self, path):
+        return self.request('fingerprint', self.fingerprints, 3, path=str(path))
+
+    def capture_screen(self, path, display, excluding):
+        result = self.request('capture_screen', self.screens, 8, path=str(path), display=display, excluding=excluding)
+        if result.get('error'):
+            raise RuntimeError('Filtered screen capture failed: ' + result['error'])
+        return not result.get('skipped')
+
+    def request(self, command, responses, timeout, **arguments):
         ident = uuid.uuid4().hex
-        self.send(dict(command='fingerprint', id=ident, path=str(path)))
-        deadline = time.monotonic() + 3
+        self.send(dict(command=command, id=ident, **arguments))
+        deadline = time.monotonic() + timeout
         with self.condition:
-            while ident not in self.fingerprints:
+            while ident not in responses:
                 if self.closing or self.info.get('status') == 'error':
                     raise InterruptedError('System watcher unavailable')
                 if time.monotonic() >= deadline:
-                    raise RuntimeError('Screen fingerprint timed out')
+                    raise RuntimeError(f'Screen watcher request timed out: {command}')
                 self.condition.wait(0.1)
-            return self.fingerprints.pop(ident)
+            return responses.pop(ident)

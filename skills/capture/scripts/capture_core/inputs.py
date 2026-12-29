@@ -110,11 +110,16 @@ class Sampler:
                     image = self.folder / (uuid.uuid4().hex + '.jpg')
                     begin = time.monotonic()
                     self.last_started = begin
-                    self.child = subprocess.Popen(screen_capture_command(self.runtime.display, image),
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    if not self.runtime.exclude_screen_bundle:
+                        self.child = subprocess.Popen(screen_capture_command(self.runtime.display, image),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                     child = self.child
                 try:
-                    child.wait(timeout=10)
+                    if child:
+                        child.wait(timeout=10)
+                    elif not self.runtime.system.capture_screen(image, self.runtime.display,
+                                                                self.runtime.exclude_screen_bundle):
+                        continue
                 except subprocess.TimeoutExpired:
                     child.kill(); child.wait()
                     raise RuntimeError('Screen capture timed out') from None
@@ -124,11 +129,12 @@ class Sampler:
                 if not self.runtime.allowed():
                     image.unlink(missing_ok=True)
                     continue
-                if child.returncode:
+                if child and child.returncode:
                     raise RuntimeError('Screen capture failed; check screen recording permission')
                 check_screen_frame(image)
                 captured_at = self.runtime.timestamp()
-                self.runtime.record_frame(image, captured_at)
+                if not self.runtime.exclude_screen_bundle:
+                    self.runtime.record_frame(image, captured_at)
                 pixels = self.runtime.system.fingerprint(image)
                 with self.condition:
                     if not self.runtime.allowed():
@@ -139,7 +145,10 @@ class Sampler:
                     difference = (sum(abs(a-b) for a, b in zip(pixels, self.last_pixels))/576/255
                                   if self.last_pixels is not None else 1)
                     self.sequence += 1
-                    if self.last_pixels is None or any(a//8 != b//8 for a, b in zip(pixels, self.last_pixels)):
+                    changed = self.last_pixels is None or any(a//8 != b//8 for a, b in zip(pixels, self.last_pixels))
+                    if self.runtime.exclude_screen_bundle:
+                        self.runtime.record_frame(image, captured_at, changed)
+                    if changed:
                         self.last_changed = self.sequence
                     self.last_pixels = pixels
                     if difference >= 0.015 and self.runtime.adaptive.snapshot()['scores']['screen'] < 35:
@@ -167,7 +176,7 @@ class CaptureRuntime:
     def __init__(self, folder, stopping, helper_home, *, display=1, screen=True,
                  system_audio=False, microphone=False, frames=2, audio_language='zh_CN',
                  audio_apps=(), archive=None, archive_audio=True, max_screen_interval=None,
-                 timestamp=None, inputs=None, on_pause=None, fixed_screen_interval=None):
+                 timestamp=None, inputs=None, on_pause=None, fixed_screen_interval=None, exclude_screen_bundle=None):
         self.stopping = stopping
         self.helper_home = helper_home
         self.display = display
@@ -179,6 +188,7 @@ class CaptureRuntime:
         self.archive_audio = archive_audio
         self.max_screen_interval = max_screen_interval
         self.fixed_screen_interval = fixed_screen_interval
+        self.exclude_screen_bundle = exclude_screen_bundle
         self.timestamp = timestamp or (lambda: datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
         self.inputs = inputs if inputs is not None else self
         if inputs is None:
@@ -382,9 +392,11 @@ class CaptureRuntime:
         if self.archive:
             self.archive.emit('runtime', event)
 
-    def record_frame(self, path, captured_at):
+    def record_frame(self, path, captured_at, changed=None):
         if self.archive:
-            return self.archive.frame(path, captured_at)
+            if changed is None:
+                return self.archive.frame(path, captured_at)
+            return self.archive.frame(path, captured_at, changed=changed)
 
     def record_audio(self, source, epoch, event):
         if self.archive:
